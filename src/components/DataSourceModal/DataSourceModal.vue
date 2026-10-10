@@ -39,9 +39,38 @@
           </div>
         </div>
 
-        <!-- Username & Password -->
+        <!-- Auth Mode -->
         <div class="form-field">
-          <label class="field-label">认证信息 <span class="required">*</span></label>
+          <label class="field-label">认证方式 <span class="required">*</span></label>
+          <div class="auth-mode-switch">
+            <button
+              class="auth-mode-btn"
+              :class="{ active: authMode === 'manual' }"
+              @click="authMode = 'manual'"
+            >手动输入</button>
+            <button
+              class="auth-mode-btn"
+              :class="{ active: authMode === 'credential' }"
+              @click="authMode = 'credential'"
+            >使用凭据</button>
+          </div>
+        </div>
+
+        <!-- Credential Select -->
+        <div class="form-field" v-if="authMode === 'credential'">
+          <label class="field-label">选择凭据 <span class="required">*</span></label>
+          <select v-model="form.credential_id" class="field-input">
+            <option value="" disabled>请选择凭据</option>
+            <option v-for="cred in credentials" :key="cred.id" :value="cred.id">
+              {{ cred.name }} ({{ cred.username }})
+            </option>
+          </select>
+          <div v-if="credentials.length === 0" class="cred-hint">暂无凭据，请先在「凭据管理」中创建</div>
+        </div>
+
+        <!-- Manual Username & Password -->
+        <div class="form-field" v-if="authMode === 'manual'">
+          <label class="field-label">账号密码 <span class="required">*</span></label>
           <input
             v-model="form.username"
             class="field-input"
@@ -56,17 +85,18 @@
           />
         </div>
 
-        <!-- Type -->
+        <!-- Database Name -->
         <div class="form-field">
-          <label class="field-label">数据库类型</label>
-          <select v-model="form.type" class="field-input">
-            <option value="mysql">MySQL</option>
-            <option value="mysql8">MySQL 8.0</option>
-          </select>
+          <label class="field-label">数据库名</label>
+          <input
+            v-model="form.database_name"
+            class="field-input"
+            placeholder="可选，不填则连接到实例级别"
+          />
         </div>
 
         <!-- Test Connection -->
-        <div class="test-connection" v-if="form.host && form.username">
+        <div class="test-connection" v-if="form.host && (authMode === 'credential' ? form.credential_id : form.username)">
           <button
             class="btn-test"
             @click="testConnection"
@@ -100,7 +130,8 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
 import { datasourceApi } from '@/api/datasource'
-import type { DataSource, TestConnectionRequest } from '@/types'
+import { credentialApi } from '@/api/credential'
+import type { DataSource, Credential, TestConnectionRequest } from '@/types'
 import { toastMessage } from '@/utils/dialog'
 
 const props = defineProps<{
@@ -118,27 +149,51 @@ const form = ref({
   port: 3306,
   username: '',
   password: '',
+  database_name: '',
+  credential_id: '',
   type: 'mysql'
 })
 
+const authMode = ref<'manual' | 'credential'>('manual')
+const credentials = ref<Credential[]>([])
 const testing = ref(false)
 const testResult = ref<{ success: boolean; message: string } | null>(null)
 const submitting = ref(false)
 
-const isValid = computed(() =>
-  form.value.name && form.value.host && form.value.username && form.value.password
-)
+const isValid = computed(() => {
+  const base = form.value.name && form.value.host
+  if (authMode.value === 'credential') {
+    return base && !!form.value.credential_id
+  }
+  // 手动模式
+  if (props.editData) return base && !!form.value.username
+  return base && !!form.value.username && !!form.value.password
+})
 
-onMounted(() => {
+onMounted(async () => {
+  // 加载凭据列表
+  try {
+    const res = await credentialApi.list()
+    if (res.data.code === 200) {
+      credentials.value = res.data.data || []
+    }
+  } catch (e) {
+    console.error('加载凭据列表失败', e)
+  }
+
   if (props.editData) {
     form.value = {
       name: props.editData.name,
       host: props.editData.host,
       port: props.editData.port,
-      username: props.editData.username,
-      password: '',  // Don't populate password for security
+      username: props.editData.username || '',
+      password: '',
+      database_name: props.editData.database_name || '',
+      credential_id: props.editData.credential_id || '',
       type: props.editData.type
     }
+    // 根据是否有凭据ID决定认证模式
+    authMode.value = props.editData.credential_id ? 'credential' : 'manual'
   }
 })
 
@@ -147,16 +202,29 @@ async function testConnection() {
   testResult.value = null
 
   try {
-    const res = await datasourceApi.testConnection({
+    const payload: any = {
       host: form.value.host,
       port: form.value.port,
-      username: form.value.username,
-      password: form.value.password
-    })
+      database_name: form.value.database_name
+    }
+    if (authMode.value === 'credential') {
+      payload.credential_id = form.value.credential_id
+    } else {
+      payload.username = form.value.username
+      payload.password = form.value.password
+    }
+    const res = await datasourceApi.testConnection(payload)
 
-    testResult.value = {
-      success: true,
-      message: res.data.data.message
+    if (res.data.code === 200) {
+      testResult.value = {
+        success: true,
+        message: res.data.data.message
+      }
+    } else {
+      testResult.value = {
+        success: false,
+        message: res.data.message || '测试连接失败'
+      }
     }
   } catch (err: any) {
     testResult.value = {
@@ -174,13 +242,41 @@ async function handleSubmit() {
   submitting.value = true
 
   try {
-    if (props.editData) {
-      await datasourceApi.update(props.editData.id, form.value)
-    } else {
-      await datasourceApi.create(form.value)
+    let res
+    const payload: any = {
+      name: form.value.name,
+      host: form.value.host,
+      port: form.value.port,
+      database_name: form.value.database_name,
+      type: form.value.type
     }
 
-    emit('saved')
+    if (authMode.value === 'credential') {
+      payload.credential_id = form.value.credential_id
+      // 切换到凭据模式时清空 username/password
+      payload.username = ''
+      payload.password = ''
+    } else {
+      // 手动模式：清空凭据 ID
+      payload.credential_id = ''
+      payload.username = form.value.username
+      if (form.value.password) {
+        payload.password = form.value.password
+      }
+    }
+
+    if (props.editData) {
+      res = await datasourceApi.update(props.editData.id, payload)
+    } else {
+      res = await datasourceApi.create(payload)
+    }
+
+    if (res.data.code === 200) {
+      toastMessage(props.editData ? '数据源已更新' : '数据源已创建', 'success')
+      emit('saved')
+    } else {
+      toastMessage(res.data.message || '保存失败', 'error')
+    }
   } catch (err: any) {
     toastMessage(err.response?.data?.message || '保存失败', 'error')
   } finally {
@@ -273,6 +369,18 @@ async function handleSubmit() {
 }
 
 .field-input::placeholder { color: var(--text-disabled); }
+
+/* 修复浏览器自动填充样式覆盖 */
+.field-input:-webkit-autofill,
+.field-input:-webkit-autofill:hover,
+.field-input:-webkit-autofill:focus,
+.field-input:-webkit-autofill:active {
+  -webkit-text-fill-color: var(--text-primary) !important;
+  -webkit-box-shadow: 0 0 0 1000px var(--bg-input) inset !important;
+  box-shadow: 0 0 0 1000px var(--bg-input) inset !important;
+  caret-color: var(--text-primary);
+  transition: background-color 5000s ease-in-out 0s;
+}
 
 select.field-input {
   cursor: pointer;
@@ -372,4 +480,40 @@ select.field-input {
 
 .btn-submit:hover { background: var(--violet-600); }
 .btn-submit:disabled { opacity: 0.5; cursor: not-allowed; }
+
+/* Auth Mode Switch */
+.auth-mode-switch {
+  display: inline-flex;
+  background: var(--bg-input);
+  border: 1px solid var(--border-default);
+  border-radius: 6px;
+  padding: 2px;
+  gap: 2px;
+}
+
+.auth-mode-btn {
+  padding: 6px 14px;
+  background: transparent;
+  border: none;
+  border-radius: 4px;
+  color: var(--text-tertiary);
+  font-size: 12px;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.auth-mode-btn:hover {
+  color: var(--text-primary);
+}
+
+.auth-mode-btn.active {
+  background: var(--violet-500);
+  color: #fff;
+}
+
+.cred-hint {
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
 </style>

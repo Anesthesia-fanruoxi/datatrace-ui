@@ -95,7 +95,10 @@ export const useTaskStore = defineStore('task', () => {
     loading.value = true
     error.value = null
     try {
-      await taskApi.delete(id)
+      const res = await taskApi.delete(id)
+      if (res.data.code !== 200) {
+        throw new Error(res.data.message || '删除任务失败')
+      }
       tasks.value = tasks.value.filter(t => t.id !== id)
     } catch (err: any) {
       error.value = err.message || '删除任务失败'

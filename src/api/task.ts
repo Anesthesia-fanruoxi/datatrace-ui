@@ -15,12 +15,12 @@ export const taskApi = {
   get: (id: string) => api.get<{ code: number; data: SyncTask }>(`/tasks/${id}`),
 
   create: (data: CreateTaskRequest) =>
-    api.post<{ code: number; data: SyncTask }>('/tasks', data),
+    api.post<{ code: number; data: SyncTask; message?: string }>('/tasks', data),
 
   update: (id: string, data: Partial<CreateTaskRequest>) =>
-    api.put<{ code: number; data: SyncTask }>(`/tasks/${id}`, data),
+    api.put<{ code: number; data: SyncTask; message?: string }>(`/tasks/${id}`, data),
 
-  delete: (id: string) => api.delete<{ code: number }>(`/tasks/${id}`),
+  delete: (id: string) => api.delete<{ code: number; message?: string }>(`/tasks/${id}`),
 
   getConfig: (id: string) =>
     api.get<{ code: number; data: any }>(`/tasks/${id}/config`),

@@ -66,22 +66,22 @@
             <div class="ds-panel">
               <div class="ds-panel-header">
                 <span class="ds-panel-title">目标数据源</span>
-                <span class="ds-panel-desc">选择数据同步的目的地</span>
+                <span class="ds-panel-desc">选择数据同步的目的地（可多选）</span>
               </div>
               <div class="ds-list">
                 <div
                   v-for="ds in targetDatasources"
                   :key="ds.id"
                   class="ds-card"
-                  :class="{ selected: form.target_id === ds.id }"
-                  @click="form.target_id = ds.id"
+                  :class="{ selected: form.target_ids.includes(ds.id) }"
+                  @click="toggleTarget(ds.id)"
                 >
                   <span class="ds-dot" :class="{ healthy: ds.healthy }"></span>
                   <div class="ds-info">
                     <span class="ds-name">{{ ds.name }}</span>
                     <span class="ds-host mono">{{ ds.host }}:{{ ds.port }}</span>
                   </div>
-                  <span v-if="form.target_id === ds.id" class="ds-check">&#x2713;</span>
+                  <span v-if="form.target_ids.includes(ds.id)" class="ds-check">&#x2713;</span>
                 </div>
                 <div v-if="form.source_id && targetDatasources.length === 0" class="ds-empty">没有可选的目标数据源</div>
                 <div v-if="!form.source_id" class="ds-empty">请先选择源数据源</div>
@@ -92,8 +92,22 @@
 
         <!-- ====== Step 2: 库表配置（穿梭框） ====== -->
         <div v-if="currentStep === 1" class="step-body">
+          <!-- 多目标 Tab 栏 -->
+          <div v-if="form.target_ids.length > 1" class="target-tabs">
+            <div
+              v-for="tid in form.target_ids"
+              :key="tid"
+              class="target-tab"
+              :class="{ active: activeTarget === tid }"
+              @click="activeTarget = tid"
+            >
+              <span class="target-tab-name">{{ getDSName(tid) }}</span>
+              <span class="target-tab-count">{{ (perTargetMappings[tid] || []).reduce((s, d) => s + d.tables.length, 0) }}表</span>
+            </div>
+          </div>
+
           <!-- Warning: 未选择任何表 -->
-          <div v-if="selectedTableCount === 0" class="warning-banner">
+          <div v-if="totalSelectedTableCount === 0" class="warning-banner">
             ⚠️ 请从左侧源库中选择要同步的库/表，点击 ▶ 添加到右侧目标库
           </div>
 
@@ -322,49 +336,54 @@
                 <span class="confirm-ds-host mono">{{ getDSHost(form.source_id) }}</span>
               </div>
               <span class="confirm-ds-arrow">&#x2192;</span>
-              <div class="confirm-ds-card">
+              <div class="confirm-ds-card" v-if="form.target_ids.length <= 2">
+                <template v-for="tid in form.target_ids" :key="tid">
+                  <div style="margin-bottom: 4px;">
+                    <span class="confirm-ds-label">目标</span>
+                    <span class="confirm-ds-name">{{ getDSName(tid) }}</span>
+                    <span class="confirm-ds-host mono">{{ getDSHost(tid) }}</span>
+                  </div>
+                </template>
+              </div>
+              <div class="confirm-ds-card" v-else>
                 <span class="confirm-ds-label">目标</span>
-                <span class="confirm-ds-name">{{ getDSName(form.target_id) }}</span>
-                <span class="confirm-ds-host mono">{{ getDSHost(form.target_id) }}</span>
+                <span class="confirm-ds-name">{{ form.target_ids.length }} 个目标</span>
+                <span class="confirm-ds-host mono">{{ form.target_ids.map(id => getDSName(id)).join(', ') }}</span>
               </div>
             </div>
           </div>
 
-          <!-- Sync Range -->
+          <!-- Sync Range (per target) -->
           <div class="confirm-section">
             <h4 class="confirm-title">同步范围</h4>
             <div class="confirm-stats">
-              <div class="confirm-stat clickable" @click="showDetails = !showDetails">
-                <span class="stat-number">{{ selectedDbCount }}</span>
-                <span class="stat-label">个数据库</span>
-                <span class="stat-toggle">{{ showDetails ? '收起' : '查看详情' }}</span>
+              <div class="confirm-stat">
+                <span class="stat-number">{{ form.target_ids.length }}</span>
+                <span class="stat-label">个目标</span>
               </div>
               <div class="confirm-stat">
-                <span class="stat-number">{{ selectedTableCount }}</span>
-                <span class="stat-label">张表</span>
+                <span class="stat-number">{{ totalSelectedTableCount }}</span>
+                <span class="stat-label">张表（总计）</span>
               </div>
             </div>
-            <transition name="expand">
-              <div v-if="showDetails" class="confirm-details">
-                <div v-for="(db, idx) in selectedDatabases" :key="idx" class="detail-db">
-                  <div class="detail-db-header">
-                    <span class="detail-db-name mono">{{ db.source_db }} &#x2192; {{ db.target_db }}</span>
-                    <span v-if="db.target_db !== db.source_db" class="detail-badge">已修改</span>
-                  </div>
-                  <div class="detail-tables">
-                    <span
-                      v-for="(tbl, tIdx) in db.tables.filter(t => t.selected)"
-                      :key="tIdx"
-                      class="detail-table"
-                    >
-                      <span class="mono">{{ tbl.source_table }} &#x2192; {{ tbl.target_table }}</span>
-                      <span v-if="tbl.target_table !== tbl.source_table" class="detail-badge sm">改名</span>
-                      <span v-if="tbl.columns.length > 0" class="detail-field-count">{{ tbl.columns.length }}字段</span>
-                    </span>
-                  </div>
+            <div class="confirm-details">
+              <div v-for="tid in form.target_ids" :key="tid" class="detail-db">
+                <div class="detail-db-header">
+                  <span class="detail-db-name">{{ getDSName(tid) }}</span>
+                  <span class="detail-badge">{{ (perTargetMappings[tid] || []).reduce((s, d) => s + d.tables.length, 0) }} 张表</span>
+                </div>
+                <div class="detail-tables">
+                  <span
+                    v-for="(db, dbIdx) in (perTargetMappings[tid] || [])"
+                    :key="dbIdx"
+                    class="detail-table"
+                  >
+                    <span class="mono">{{ db.source_db }}.{{ db.tables.length > 1 ? db.tables.length + '表' : (db.tables[0]?.source_table || '') }}</span>
+                    <span v-if="db.target_db !== db.source_db" class="detail-badge sm">改名</span>
+                  </span>
                 </div>
               </div>
-            </transition>
+            </div>
           </div>
 
           <!-- Sync Config -->
@@ -506,8 +525,21 @@ const targetSearch = ref('')
 interface SourceSelection { db: string; table: string | null }
 interface TargetSelection { db: string; table: string | null }
 const selectedSourceItems = ref<SourceSelection[]>([])
-// 右侧已选：用户真正选中的库表（独立数据结构，提交时直接发送）
-const selectedMappings = ref<DatabaseMapping[]>([])
+// 右侧已选：当前激活目标的库表映射
+const selectedMappings = computed({
+  get: () => {
+    const tid = activeTarget.value
+    if (!tid) return [] as DatabaseMapping[]
+    if (!perTargetMappings.value[tid]) {
+      perTargetMappings.value[tid] = []
+    }
+    return perTargetMappings.value[tid]
+  },
+  set: (val: DatabaseMapping[]) => {
+    const tid = activeTarget.value
+    if (tid) perTargetMappings.value[tid] = val
+  }
+})
 // 右侧面板独立的折叠状态
 const rightExpanded = ref(new Set<string>())
 // 库名单行编辑状态
@@ -577,7 +609,7 @@ const steps = ['数据源配置', '库表配置', '同步配置', '配置确认'
 const form = ref({
   name: '',
   source_id: '',
-  target_id: '',
+  target_ids: [] as string[],
   sync_mode: 'full' as string,
   init_mode: 'drop' as string,
   error_handling: 'stop' as string,
@@ -585,6 +617,10 @@ const form = ref({
     database_mappings: [] as DatabaseMapping[]
   }
 })
+
+// 多目标独立映射：每个目标一套 selectedMappings
+const perTargetMappings = ref<Record<string, DatabaseMapping[]>>({})
+const activeTarget = ref('')  // 当前激活的目标 tab
 
 // Batch dialog state
 const batchDialog = ref({
@@ -628,9 +664,39 @@ const selectedTableCount = computed(() =>
   selectedMappings.value.reduce((sum, db) => sum + db.tables.length, 0)
 )
 
+// 所有目标的总表数（用于提交验证）
+const totalSelectedTableCount = computed(() => {
+  let total = 0
+  for (const tid of form.value.target_ids) {
+    const mappings = perTargetMappings.value[tid] || []
+    total += mappings.reduce((sum, db) => sum + db.tables.length, 0)
+  }
+  return total
+})
+
+// 切换目标多选
+function toggleTarget(id: string) {
+  const idx = form.value.target_ids.indexOf(id)
+  if (idx >= 0) {
+    form.value.target_ids.splice(idx, 1)
+    // 如果取消的是当前激活目标，切换到第一个
+    if (activeTarget.value === id) {
+      activeTarget.value = form.value.target_ids[0] || ''
+    }
+  } else {
+    form.value.target_ids.push(id)
+    // 新选中的目标自动激活
+    activeTarget.value = id
+    // 确保该目标有空的映射数组
+    if (!perTargetMappings.value[id]) {
+      perTargetMappings.value[id] = []
+    }
+  }
+}
+
 const canProceed = computed(() => {
-  if (currentStep.value === 0) return form.value.name && form.value.source_id && form.value.target_id
-  if (currentStep.value === 1) return selectedTableCount.value > 0
+  if (currentStep.value === 0) return form.value.name && form.value.source_id && form.value.target_ids.length > 0
+  if (currentStep.value === 1) return totalSelectedTableCount.value > 0
   if (currentStep.value === 2) return form.value.sync_mode && form.value.init_mode && form.value.error_handling
   return true
 })
@@ -638,8 +704,8 @@ const canProceed = computed(() => {
 const isValid = computed(() =>
   form.value.name &&
   form.value.source_id &&
-  form.value.target_id &&
-  selectedTableCount.value > 0 &&
+  form.value.target_ids.length > 0 &&
+  totalSelectedTableCount.value > 0 &&
   form.value.sync_mode &&
   form.value.init_mode &&
   form.value.error_handling
@@ -882,7 +948,6 @@ onMounted(async () => {
   if (props.editData) {
     form.value.name = props.editData.name
     form.value.source_id = props.editData.source_id
-    form.value.target_id = props.editData.target_id
     form.value.sync_mode = props.editData.sync_mode || 'full'
 
     // 解析 config（可能是 JSON 字符串或对象）
@@ -897,21 +962,46 @@ onMounted(async () => {
       form.value.error_handling = cfg.sync_config.error_strategy || 'stop'
     }
 
-    // 回填库表映射到 selectedMappings（编辑模式）
-    if (cfg?.database_mappings?.length) {
-      selectedMappings.value = cfg.database_mappings.map((db: any) => ({
-        source_db: db.source_db,
-        target_db: db.target_db || db.source_db,
-        expanded: false,
-        tables: (db.tables || []).map((t: any) => ({
-          source_table: t.source_table,
-          target_table: t.target_table || t.source_table,
-          selected: true,
-          columns: t.columns || [],
-          columns_loaded: false
-        })),
-        tables_loaded: true
-      }))
+    // 回填目标 IDs 和库表映射
+    if (cfg?.targets?.length) {
+      // 多目标格式
+      form.value.target_ids = cfg.targets.map((t: any) => t.target_id)
+      activeTarget.value = form.value.target_ids[0] || ''
+      for (const t of cfg.targets) {
+        perTargetMappings.value[t.target_id] = (t.database_mappings || []).map((db: any) => ({
+          source_db: db.source_db,
+          target_db: db.target_db || db.source_db,
+          expanded: false,
+          tables: (db.tables || []).map((tbl: any) => ({
+            source_table: tbl.source_table,
+            target_table: tbl.target_table || tbl.source_table,
+            selected: true,
+            columns: tbl.columns || [],
+            columns_loaded: false
+          })),
+          tables_loaded: true
+        }))
+      }
+    } else if (cfg?.database_mappings?.length) {
+      // 单目标旧格式
+      const tid = props.editData.target_id
+      form.value.target_ids = tid ? [tid] : []
+      activeTarget.value = tid || ''
+      if (tid) {
+        perTargetMappings.value[tid] = cfg.database_mappings.map((db: any) => ({
+          source_db: db.source_db,
+          target_db: db.target_db || db.source_db,
+          expanded: false,
+          tables: (db.tables || []).map((t: any) => ({
+            source_table: t.source_table,
+            target_table: t.target_table || t.source_table,
+            selected: true,
+            columns: t.columns || [],
+            columns_loaded: false
+          })),
+          tables_loaded: true
+        }))
+      }
     }
   }
 })
@@ -930,14 +1020,32 @@ async function loadDatasources() {
 
 function selectSource(id: string) {
   form.value.source_id = id
-  if (form.value.target_id === id) {
-    form.value.target_id = ''
+  // 清除已选目标中包含源数据源的
+  const idx = form.value.target_ids.indexOf(id)
+  if (idx >= 0) {
+    form.value.target_ids.splice(idx, 1)
+    delete perTargetMappings.value[id]
+  }
+  if (form.value.target_ids.length > 0) {
+    activeTarget.value = form.value.target_ids[0]
+  } else {
+    activeTarget.value = ''
   }
 }
 
 function nextStep() {
   if (!canProceed.value) return
   if (currentStep.value === 0) {
+    // 进入 Step 2 前确保有激活目标
+    if (!activeTarget.value && form.value.target_ids.length > 0) {
+      activeTarget.value = form.value.target_ids[0]
+    }
+    // 确保每个目标都有映射数组
+    for (const tid of form.value.target_ids) {
+      if (!perTargetMappings.value[tid]) {
+        perTargetMappings.value[tid] = []
+      }
+    }
     loadDatabaseTables()
   }
   if (currentStep.value < steps.length - 1) {
@@ -1116,24 +1224,19 @@ async function handleSubmit() {
   if (!isValid.value || submitting.value) return
 
   // 验证：至少选择一个表
-  const totalSelected = selectedMappings.value.reduce((sum, db) => {
-    return sum + db.tables.length
-  }, 0)
-  if (totalSelected === 0) {
+  if (totalSelectedTableCount.value === 0) {
     toastMessage('请至少选择一个要同步的表！', 'warning')
     return
   }
 
   submitting.value = true
   try {
-    const payload: CreateTaskRequest = {
-      name: form.value.name,
-      mode: form.value.sync_mode as any,
-      source_id: form.value.source_id,
-      target_id: form.value.target_id,
-      config: {
-        // 只发送右侧真正选中的库表（selectedMappings）
-        database_mappings: selectedMappings.value.map(db => ({
+    // 构建多目标配置
+    const targets = form.value.target_ids.map(tid => {
+      const mappings = perTargetMappings.value[tid] || []
+      return {
+        target_id: tid,
+        database_mappings: mappings.map(db => ({
           source_db: db.source_db,
           target_db: db.target_db,
           expanded: false,
@@ -1145,7 +1248,17 @@ async function handleSubmit() {
             columns_loaded: t.columns_loaded || false
           })),
           tables_loaded: true
-        })),
+        }))
+      }
+    })
+
+    const payload: CreateTaskRequest = {
+      name: form.value.name,
+      mode: form.value.sync_mode as any,
+      source_id: form.value.source_id,
+      target_ids: form.value.target_ids,
+      config: {
+        targets,
         sync_config: {
           error_strategy: form.value.error_handling,
           table_exists_strategy: form.value.init_mode
@@ -1155,10 +1268,19 @@ async function handleSubmit() {
     }
 
     if (props.editData) {
-      await taskApi.update(props.editData.id, payload)
+      const res = await taskApi.update(props.editData.id, payload)
+      if (res.data.code !== 200) {
+        toastMessage(res.data.message || '更新失败', 'error')
+        return
+      }
     } else {
-      await taskApi.create(payload)
+      const res = await taskApi.create(payload)
+      if (res.data.code !== 200) {
+        toastMessage(res.data.message || '创建失败', 'error')
+        return
+      }
     }
+    toastMessage(props.editData ? '任务已更新' : '任务已创建', 'success')
     emit('saved')
     emit('close')  // 成功后自动关闭
   } catch (err: any) {
@@ -1236,6 +1358,33 @@ async function handleSubmit() {
   padding: 24px;
 }
 .step-body { display: flex; flex-direction: column; gap: 16px; }
+
+/* Target Tabs (多目标切换) */
+.target-tabs {
+  display: flex; gap: 4px; flex-wrap: wrap;
+  padding: 0 0 8px;
+  border-bottom: 1px solid var(--border-default);
+}
+.target-tab {
+  display: flex; align-items: center; gap: 6px;
+  padding: 6px 12px;
+  border: 1px solid var(--border-default);
+  border-radius: 6px;
+  cursor: pointer;
+  background: var(--bg-input);
+  font-size: 12px;
+  color: var(--text-secondary);
+  transition: all 0.15s;
+}
+.target-tab:hover { border-color: var(--border-primary); }
+.target-tab.active {
+  background: var(--info-blue-bg);
+  border-color: var(--info-blue);
+  color: var(--info-blue);
+  font-weight: 500;
+}
+.target-tab-name { max-width: 100px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.target-tab-count { font-size: 10px; opacity: 0.7; }
 
 /* Transfer Shell (穿梭框) */
 .transfer-shell {

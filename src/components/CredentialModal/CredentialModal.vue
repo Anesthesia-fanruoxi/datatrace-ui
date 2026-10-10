@@ -240,6 +240,18 @@ async function handleSubmit() {
 
 .field-input::placeholder { color: var(--text-disabled); }
 
+/* 修复浏览器自动填充样式覆盖 */
+.field-input:-webkit-autofill,
+.field-input:-webkit-autofill:hover,
+.field-input:-webkit-autofill:focus,
+.field-input:-webkit-autofill:active {
+  -webkit-text-fill-color: var(--text-primary) !important;
+  -webkit-box-shadow: 0 0 0 1000px var(--bg-input) inset !important;
+  box-shadow: 0 0 0 1000px var(--bg-input) inset !important;
+  caret-color: var(--text-primary);
+  transition: background-color 5000s ease-in-out 0s;
+}
+
 select.field-input {
   cursor: pointer;
   appearance: none;

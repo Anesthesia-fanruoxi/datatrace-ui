@@ -51,7 +51,7 @@
             </div>
             <div class="card-ops">
               <span class="action-link" @click="editCredential(cred)">编辑</span>
-              <span class="action-link danger" @click="deleteCredential(cred.id)">删除</span>
+              <span class="action-link danger" @click="deleteCredential(cred)">删除</span>
             </div>
           </div>
 
@@ -116,11 +116,11 @@ function editCredential(cred: Credential) {
   showModal.value = true
 }
 
-async function deleteCredential(id: string) {
-  const ok = await confirmDialog('确定要删除这个凭据吗？', '确认删除', { type: 'warning', confirmText: '删除' })
+async function deleteCredential(cred: Credential) {
+  const ok = await confirmDialog(`确定要删除凭据「${cred.name}」吗？`, '确认删除', { type: 'warning', confirmText: '删除' })
   if (!ok) return
   try {
-    await store.remove(id)
+    await store.remove(cred.id)
     toastMessage('凭据已删除', 'success')
   } catch (err) {
     toastMessage('删除失败', 'error')

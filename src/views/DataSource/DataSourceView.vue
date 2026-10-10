@@ -71,7 +71,7 @@
         </span>
         <span class="col-actions">
           <span class="action-link" @click="editDataSource(ds)">编辑</span>
-          <span class="action-link danger" @click="deleteDataSource(ds.id)">删除</span>
+          <span class="action-link danger" @click="deleteDataSource(ds)">删除</span>
         </span>
       </div>
     </div>
@@ -137,11 +137,11 @@ function editDataSource(ds: DataSource) {
   showModal.value = true
 }
 
-async function deleteDataSource(id: string) {
-  const ok = await confirmDialog('确定要删除这个数据源吗？', '确认删除', { type: 'warning', confirmText: '删除' })
+async function deleteDataSource(ds: DataSource) {
+  const ok = await confirmDialog(`确定要删除数据源「${ds.name}」吗？`, '确认删除', { type: 'warning', confirmText: '删除' })
   if (!ok) return
   try {
-    await store.remove(id)
+    await store.remove(ds.id)
     toastMessage('数据源已删除', 'success')
   } catch (err) {
     toastMessage('删除失败', 'error')

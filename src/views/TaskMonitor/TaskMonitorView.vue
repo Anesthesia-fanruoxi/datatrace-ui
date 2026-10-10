@@ -235,17 +235,25 @@ const stepList = computed(() => {
 // ─── 表状态追踪（SSE table_status 事件驱动）───
 const tableStatusMap = ref<Map<string, string>>(new Map()) // targetTable → status
 
-// 从配置中提取表名列表
+// 从配置中提取表名列表（兼容新旧格式：targets[].database_mappings 与旧 database_mappings）
 const tableNames = computed(() => {
   const task = selectedTask.value
   if (!task?.config) return []
   const cfg = typeof task.config === 'string' ? JSON.parse(task.config) : task.config
-  if (!cfg?.database_mappings) return []
   const names: string[] = []
-  for (const db of cfg.database_mappings) {
-    for (const t of (db.tables || [])) {
-      names.push(t.target_table || t.source_table)
+  const collect = (mappings: any[] | undefined) => {
+    if (!mappings) return
+    for (const db of mappings) {
+      for (const t of (db.tables || [])) {
+        if (t.selected === false) continue
+        names.push(t.target_table || t.source_table)
+      }
     }
+  }
+  if (Array.isArray(cfg?.targets) && cfg.targets.length > 0) {
+    for (const tgt of cfg.targets) collect(tgt.database_mappings)
+  } else {
+    collect(cfg?.database_mappings)
   }
   return names
 })
@@ -279,11 +287,7 @@ let eventSource: EventSource | null = null
 
 function connectSSE(taskId: string) {
   closeSSE()
-  const logTopic = `task:${taskId}:logs`
-  const tableStatusTopic = `task:${taskId}:table_status`
-  const stepStatusTopic = `task:${taskId}:step_status`
-  const detailTopic = `task:${taskId}:detail`
-  eventSource = new EventSource(`/api/v1/sse?topics=${encodeURIComponent(logTopic)},${encodeURIComponent(tableStatusTopic)},${encodeURIComponent(stepStatusTopic)},${encodeURIComponent(detailTopic)}`)
+  eventSource = new EventSource(`/api/v1/sse?task_id=${taskId}&topics=logs,table_status,step_status,detail`)
 
   // 日志事件
   eventSource.addEventListener('log', (e: MessageEvent) => {

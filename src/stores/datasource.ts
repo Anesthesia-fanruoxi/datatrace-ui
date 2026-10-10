@@ -25,10 +25,12 @@ export const useDatasourceStore = defineStore('datasource', () => {
     try {
       const res = await datasourceApi.list()
       if (res.data.code === 200) {
-        datasources.value = res.data.data
+        datasources.value = res.data.data || []
+      } else {
+        error.value = res.data.message || '获取数据源列表失败'
       }
     } catch (err: any) {
-      error.value = err.message || '获取数据源列表失败'
+      error.value = err.response?.data?.message || err.message || '获取数据源列表失败'
     } finally {
       loading.value = false
     }
@@ -42,9 +44,11 @@ export const useDatasourceStore = defineStore('datasource', () => {
       if (res.data.code === 200) {
         datasources.value.push(res.data.data)
         return res.data.data
+      } else {
+        throw new Error(res.data.message || '创建数据源失败')
       }
     } catch (err: any) {
-      error.value = err.message || '创建数据源失败'
+      error.value = err.response?.data?.message || err.message || '创建数据源失败'
       throw err
     } finally {
       loading.value = false
@@ -62,9 +66,11 @@ export const useDatasourceStore = defineStore('datasource', () => {
           datasources.value[index] = res.data.data
         }
         return res.data.data
+      } else {
+        throw new Error(res.data.message || '更新数据源失败')
       }
     } catch (err: any) {
-      error.value = err.message || '更新数据源失败'
+      error.value = err.response?.data?.message || err.message || '更新数据源失败'
       throw err
     } finally {
       loading.value = false

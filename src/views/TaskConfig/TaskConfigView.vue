@@ -53,7 +53,7 @@
         <span class="col-flow">
           <span class="flow-text">{{ getSourceName(task.source_id) }}</span>
           <span class="flow-arrow">→</span>
-          <span class="flow-text">{{ getTargetName(task.target_id) }}</span>
+          <span class="flow-text">{{ getTargetDisplay(task) }}</span>
         </span>
         <span class="col-status">
           <span class="status-badge" :class="task.status">
@@ -74,7 +74,7 @@
             class="action-link danger"
             @click="stopTask(task.id)"
           >停止</span>
-          <span class="action-link danger" @click="deleteTask(task.id)">删除</span>
+          <span class="action-link danger" @click="deleteTask(task)">删除</span>
         </span>
       </div>
     </div>
@@ -212,6 +212,22 @@ function getTargetName(targetId: string) {
   return ds ? ds.name : '未知'
 }
 
+function getTargetDisplay(task: any) {
+  // 尝试从 config.targets 获取多目标
+  let cfg = task.config
+  if (typeof cfg === 'string') {
+    try { cfg = JSON.parse(cfg) } catch { cfg = {} }
+  }
+  if (cfg?.targets?.length > 1) {
+    const names = cfg.targets.map((t: any) => {
+      const ds = datasourceStore.datasources.find(d => d.id === t.target_id)
+      return ds ? ds.name : '未知'
+    })
+    return names.join(', ')
+  }
+  return getTargetName(task.target_id)
+}
+
 function getModeText(mode: string) {
   const map: Record<string, string> = {
     full: '全量',
@@ -223,6 +239,7 @@ function getModeText(mode: string) {
 
 function getStatusText(status: string) {
   const map: Record<string, string> = {
+    idle: '空闲',
     running: '运行中',
     stopped: '已停止',
     paused: '已暂停',
@@ -316,11 +333,11 @@ async function stopTask(id: string) {
   }
 }
 
-async function deleteTask(id: string) {
-  const ok = await confirmDialog('确定要删除这个任务吗？删除后无法恢复。', '确认删除', { type: 'warning', confirmText: '删除' })
+async function deleteTask(task: SyncTask) {
+  const ok = await confirmDialog(`确定要删除任务「${task.name}」吗？删除后无法恢复。`, '确认删除', { type: 'warning', confirmText: '删除' })
   if (!ok) return
   try {
-    await store.remove(id)
+    await store.remove(task.id)
     toastMessage('任务已删除', 'success')
   } catch (err) {
     toastMessage('删除任务失败', 'error')
@@ -469,6 +486,7 @@ async function onTaskSaved() {
   font-weight: 500;
 }
 
+.status-badge.idle { background: var(--text-disabled-bg); color: var(--text-tertiary); }
 .status-badge.running { background: var(--healthy-green-bg); color: var(--healthy-green); }
 .status-badge.stopped { background: var(--text-disabled-bg); color: var(--text-tertiary); }
 .status-badge.paused { background: var(--warning-yellow-bg); color: var(--warning-yellow); }

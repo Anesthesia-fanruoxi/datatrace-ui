@@ -14,6 +14,7 @@ export default defineConfig({
     host: true,
     proxy: {
       '/api': {
+        // target: 'http://192.168.6.2:8090',
         target: 'http://localhost:8090',
         changeOrigin: true
       },
