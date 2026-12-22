@@ -28,6 +28,7 @@ const titleMap: Record<string, string> = {
   '/credentials': '凭据管理',
   '/taskconfig': '任务配置',
   '/taskmonitor': '任务监控',
+  '/system/middleware': '系统 / 中间件监控',
 }
 
 const pageTitle = computed(() => {

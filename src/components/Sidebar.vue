@@ -24,6 +24,10 @@
         <component :is="item.icon" class="nav-icon" />
         <span>{{ item.label }}</span>
       </div>
+      <div class="section-title">系统</div>
+      <router-link to="/system/middleware" class="nav-item" active-class="active">
+        <Monitor class="nav-icon" />中间件监控
+      </router-link>
     </div>
 
     <!-- Spacer -->
@@ -45,6 +49,7 @@ import { computed, ref, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   Grid,
+  Monitor,
   Coin,
   Key,
   Setting,
@@ -88,6 +93,8 @@ const go = (path: string) => {
 </script>
 
 <style scoped>
+.section-title { margin: 22px 12px 7px; color: var(--text-tertiary); font-size: 12px }
+.nav-item { text-decoration: none }
 .sidebar {
   width: var(--sidebar-width);
   height: 100vh;

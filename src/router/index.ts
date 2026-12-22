@@ -8,6 +8,7 @@ import Credential from '@/views/Credential/CredentialView.vue'
 const router = createRouter({
   history: createWebHistory(),
   routes: [
+    { path: '/system/middleware', component: () => import('@/views/MiddlewareView.vue') },
     { path: '/', redirect: '/overview' },
     { path: '/overview', name: 'Overview', component: Overview },
     { path: '/datasources', name: 'DataSources', component: DataSource },

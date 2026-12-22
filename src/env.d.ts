@@ -9,6 +9,7 @@ declare module '*.vue' {
 declare module '@element-plus/icons-vue' {
   import type { Component } from 'vue'
   export const Grid: Component
+  export const Monitor: Component
   export const Coin: Component
   export const Key: Component
   export const Setting: Component

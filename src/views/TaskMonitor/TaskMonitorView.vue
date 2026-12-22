@@ -87,7 +87,7 @@
                   v-if="selectedTask.status === 'running'"
                   class="running-indicator"
                 >
-                  <span class="running-dot"></span>运行中
+                  <span class="running-dot"></span>{{ selectedTask.current_step?.startsWith('recovering') ? '正在恢复，等待数据库就绪' : '运行中' }}
                 </span>
               </div>
             </div>
