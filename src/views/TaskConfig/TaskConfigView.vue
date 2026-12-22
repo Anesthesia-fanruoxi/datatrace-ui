@@ -11,6 +11,7 @@
       </div>
     </div>
 
+    <LiveProgress :tasks="store.tasks" @changed="store.fetchList()" />
     <!-- Loading State -->
     <div v-if="store.loading" class="loading-state">
       <div class="loading-spinner"></div>
@@ -63,14 +64,14 @@
         <span class="col-updated mono">{{ formatTime(task.updated_at) }}</span>
         <span class="col-actions">
           <span class="action-link" @click="viewTask(task)">查看</span>
-          <span class="action-link" @click="editTask(task)">编辑</span>
+          <span v-if="task.status !== 'paused' && (task.status !== 'running' || task.sync_mode !== 'full')" class="action-link" @click="editTask(task)">{{ task.status === 'running' ? '在线调整' : '编辑' }}</span>
           <span
             v-if="task.status === 'stopped' || task.status === 'completed' || task.status === 'failed'"
             class="action-link start"
             @click="startTask(task.id)"
           >启动</span>
           <span
-            v-if="task.status === 'running'"
+            v-if="task.status === 'running' || task.status === 'paused'"
             class="action-link danger"
             @click="stopTask(task.id)"
           >停止</span>
@@ -183,6 +184,7 @@ import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useTaskStore } from '@/stores/task'
 import { useDatasourceStore } from '@/stores/datasource'
+import LiveProgress from '@/components/LiveProgress.vue'
 import TaskWizard from '@/components/TaskWizard/TaskWizard.vue'
 import type { SyncTask } from '@/types'
 import type { TaskConfig } from '@/types'
@@ -297,6 +299,7 @@ function getInitModeText(mode: string) {
   const map: Record<string, string> = {
     drop: 'DROP（删表重建）',
     truncate: 'TRUNCATE（清空数据）',
+    delete: 'DELETE（逐行删除）',
     append: 'APPEND（追加写入）',
     structure_only: 'STRUCTURE_ONLY（仅结构）'
   }
@@ -304,7 +307,7 @@ function getInitModeText(mode: string) {
 }
 
 function getErrorHandlingText(mode: string) {
-  return mode === 'pause' ? '停止任务' : '跳过错误'
+  return mode === 'skip' ? '跳过错误' : '停止任务'
 }
 
 function editTask(task: SyncTask) {

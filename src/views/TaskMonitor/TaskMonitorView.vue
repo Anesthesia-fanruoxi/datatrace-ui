@@ -61,6 +61,7 @@
         </div>
 
         <template v-if="selectedTask">
+          <LiveProgress :tasks="[selectedTask]" />
           <!-- Top: Task Control -->
           <div class="control-box panel-box">
             <div class="panel-header">
@@ -75,10 +76,13 @@
               </div>
               <div class="detail-actions">
                 <button
-                  v-if="selectedTask.status !== 'running'"
+                  v-if="!['running','paused'].includes(selectedTask.status)"
                   class="btn-action start"
                   @click="startTask(selectedTask.id)"
                 >▶ 启动</button>
+                <button v-if="selectedTask.sync_mode === 'full' && selectedTask.status === 'running'" class="btn-action" @click="changePause(selectedTask.id, 'pause')">暂停</button>
+                <button v-if="selectedTask.status === 'paused'" class="btn-action start" @click="changePause(selectedTask.id, 'resume')">继续</button>
+                <button v-if="['running','paused'].includes(selectedTask.status)" class="btn-action stop" @click="stopTask(selectedTask.id)">停止</button>
                 <span
                   v-if="selectedTask.status === 'running'"
                   class="running-indicator"
@@ -99,6 +103,9 @@
                 </div>
               </div>
 
+              <p v-if="selectedTask.sync_mode !== 'full'" class="sync-counters">
+                本次各目标合计已写入 {{ counters.applied }} 行，跳过 {{ counters.skipped }} 行
+              </p>
               <!-- 步骤条 -->
               <div class="step-bar" v-if="stepList.length > 0">
                 <div
@@ -136,7 +143,7 @@
                     <span class="table-item-icon" :class="getTableState(name)">
                       {{ getTableIcon(name) }}
                     </span>
-                    <span class="table-item-name mono">{{ name }}</span>
+                    <span class="table-item-name mono" :title="name">{{ name.slice(0, 8) }} · {{ name.slice(name.indexOf('/') + 1) }}</span>
                     <span class="table-item-status" :class="getTableState(name)">
                       {{ getTableStatusText(name) }}
                     </span>
@@ -177,6 +184,7 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted } from 'vue'
+import LiveProgress from '@/components/LiveProgress.vue'
 import { useRoute } from 'vue-router'
 import { useTaskStore } from '@/stores/task'
 import { taskApi } from '@/api/task'
@@ -192,6 +200,7 @@ const selectedTask = computed(() =>
   store.tasks.find(t => t.id === selectedTaskId.value) || null
 )
 
+const counters = ref({ applied: 0, skipped: 0 })
 const progress = computed(() =>
   selectedTaskId.value ? store.currentProgress : null
 )
@@ -221,7 +230,7 @@ const stepList = computed(() => {
       { key: 'completed', label: '完成' }
     ]
   }
-  if (mode === 'incremental') {
+  if (mode === 'incremental' || mode === 'full_incremental') {
     return [
       { key: 'initialize', label: '初始化' },
       { key: 'create_structure', label: '创建库表' },
@@ -241,17 +250,17 @@ const tableNames = computed(() => {
   if (!task?.config) return []
   const cfg = typeof task.config === 'string' ? JSON.parse(task.config) : task.config
   const names: string[] = []
-  const collect = (mappings: any[] | undefined) => {
+  const collect = (mappings: any[] | undefined, id = task.target_id) => {
     if (!mappings) return
     for (const db of mappings) {
       for (const t of (db.tables || [])) {
         if (t.selected === false) continue
-        names.push(t.target_table || t.source_table)
+        names.push(`${id}/${db.target_db}.${t.target_table || t.source_table}`)
       }
     }
   }
   if (Array.isArray(cfg?.targets) && cfg.targets.length > 0) {
-    for (const tgt of cfg.targets) collect(tgt.database_mappings)
+    for (const tgt of cfg.targets) collect(tgt.database_mappings, tgt.target_id)
   } else {
     collect(cfg?.database_mappings)
   }
@@ -259,7 +268,7 @@ const tableNames = computed(() => {
 })
 
 function getTableState(name: string): string {
-  const status = tableStatusMap.value.get(name)
+  const status = tableStatusMap.value.get(name) ?? tableStatusMap.value.get(name.split('.').pop() || '')
   if (status === 'completed') return 'completed'
   if (status === 'failed') return 'failed'
   if (selectedTask.value?.status === 'running') return 'running'
@@ -287,7 +296,13 @@ let eventSource: EventSource | null = null
 
 function connectSSE(taskId: string) {
   closeSSE()
-  eventSource = new EventSource(`/api/v1/sse?task_id=${taskId}&topics=logs,table_status,step_status,detail`)
+  eventSource = new EventSource(`/api/v1/sse?task_id=${taskId}&topics=logs,table_status,step_status,detail,incremental`)
+
+  eventSource.addEventListener('incremental_stats', (e: MessageEvent) => {
+    if (selectedTaskId.value !== taskId) return
+    const data = JSON.parse(e.data)
+    counters.value = { applied: data.events_processed, skipped: data.events_failed }
+  })
 
   // 日志事件
   eventSource.addEventListener('log', (e: MessageEvent) => {
@@ -338,7 +353,7 @@ function connectSSE(taskId: string) {
       if (data.task_id) {
         store.fetchList()
         // 任务结束时重新加载表状态，补齐可能丢失的 SSE 事件
-        if (data.status === 'completed' || data.status === 'failed') {
+        if (data.config_changed || data.status === 'completed' || data.status === 'failed') {
           loadTableStatus(data.task_id)
           loadStepStatus(data.task_id)
         }
@@ -394,6 +409,8 @@ onUnmounted(() => {
 
 function selectTask(task: SyncTask) {
   selectedTaskId.value = task.id
+  const applied = task.incremental_events_applied ?? 0
+  counters.value = { applied, skipped: (task.incremental_events_total ?? 0) - applied }
   logs.value = []
   tableStatusMap.value = new Map()
   stepStatusMap.value = new Map()
@@ -406,7 +423,7 @@ function selectTask(task: SyncTask) {
 async function loadTableStatus(taskId: string) {
   try {
     const res = await taskApi.getTableStatus(taskId)
-    if (res.data.code === 200 && res.data.data) {
+    if (selectedTaskId.value === taskId && res.data.code === 200 && res.data.data) {
       const data = res.data.data
       const map = new Map<string, string>()
       for (const [table, status] of Object.entries(data)) {
@@ -422,7 +439,7 @@ async function loadTableStatus(taskId: string) {
 async function loadStepStatus(taskId: string) {
   try {
     const res = await taskApi.getStepStatus(taskId)
-    if (res.data.code === 200 && res.data.data) {
+    if (selectedTaskId.value === taskId && res.data.code === 200 && res.data.data) {
       const data = res.data.data
       const map = new Map<string, string>()
       for (const [step, status] of Object.entries(data)) {
@@ -469,6 +486,7 @@ async function startTask(id: string) {
     logs.value = []
     tableStatusMap.value = new Map()
     stepStatusMap.value = new Map()
+    counters.value = { applied: 0, skipped: 0 }
     await store.startTask(id)
     // SSE 已在推送，2秒后补充加载一次
     setTimeout(() => {
@@ -478,6 +496,16 @@ async function startTask(id: string) {
     }, 2000)
   } catch (err) {
     toastMessage('启动任务失败', 'error')
+  }
+}
+
+async function changePause(id: string, action: 'pause' | 'resume') {
+  try {
+    const res = await taskApi[action](id)
+    if (res.data.code !== 200) throw new Error()
+    await store.fetchList()
+  } catch {
+    toastMessage(action === 'pause' ? '暂停失败' : '恢复失败', 'error')
   }
 }
 
@@ -758,6 +786,8 @@ function formatTime(time: string) {
   padding: 6px 16px; border-radius: 6px;
   font-size: 12px; font-weight: 500; cursor: pointer; border: none;
 }
+.sync-counters { font-size:13px; margin: 8px 0; }
+.btn-action.stop { background: #b63c38; color: #fff; }
 .btn-action.start { background: var(--healthy-green); color: #fff; }
 
 /* Running Indicator */

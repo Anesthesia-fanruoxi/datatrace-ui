@@ -9,7 +9,26 @@ const api = axios.create({
   }
 })
 
+export interface LiveStatus {
+  version?: string
+  phase: 'backfill' | 'catchup' | 'normal' | 'failed'
+  table: string
+  error?: string
+  rows: number
+  total: number
+  rate: number
+  completed: number
+  tables: number
+  pending: number
+  retention: number
+  elapsed: number
+}
+
 export const taskApi = {
+  live: () => api.get<{ code: number; data: Record<string, LiveStatus> }>('/tasks/live-status'),
+  online: (id: string, data: CreateTaskRequest, preview = false) =>
+    api.post<{ code: number; message?: string }>(`/tasks/${id}/online`, data, { params: { preview } }),
+
   list: () => api.get<{ code: number; data: SyncTask[] }>('/tasks'),
 
   get: (id: string) => api.get<{ code: number; data: SyncTask }>(`/tasks/${id}`),

@@ -4,10 +4,11 @@
       <!-- Header -->
       <div class="wizard-header">
         <div class="header-left">
-          <h3 class="wizard-title">新建同步任务</h3>
-          <p class="wizard-sub">将 MySQL 数据同步到 MySQL</p>
+          <h3 class="wizard-title">{{ online ? '在线调整增量同步' : editData ? '编辑同步任务' : '新建同步任务' }}</h3>
+          <p v-if="online" class="wizard-sub">新增表先补数再追赶增量，移除表保留数据。修改字段请换用新目标表名。源和同步策略已锁定。</p>
+          <p v-else class="wizard-sub">将 MySQL 数据同步到 MySQL</p>
         </div>
-        <span class="wizard-close" @click="$emit('close')">&#x2715;</span>
+        <span v-if="!submitting" class="wizard-close" @click="$emit('close')">&#x2715;</span>
       </div>
 
       <!-- Stepper -->
@@ -276,7 +277,7 @@
         </div>
 
         <!-- ====== Step 3: 同步配置 ====== -->
-        <div v-if="currentStep === 2" class="step-body">
+        <div v-if="currentStep === 2" :inert="online" class="step-body">
           <div class="config-section">
             <label class="config-section-title">同步逻辑 <span class="required">*</span></label>
             <div class="config-options">
@@ -284,9 +285,9 @@
                 <span class="config-option-name">全量同步</span>
                 <span class="config-option-desc">复制整张表结构与数据</span>
               </div>
-              <div class="config-option" :class="{ active: form.sync_mode === 'incremental' }" @click="form.sync_mode = 'incremental'">
+              <div class="config-option" :class="{ active: form.sync_mode === 'incremental' }" @click="form.sync_mode = 'incremental'; if (['append','structure_only'].includes(form.init_mode)) form.init_mode = 'truncate'">
                 <span class="config-option-name">增量同步</span>
-                <span class="config-option-desc">订阅 Binlog 实时追加</span>
+                <span class="config-option-desc">首次全量，后续从已提交位点继续</span>
               </div>
             </div>
           </div>
@@ -296,7 +297,7 @@
             <div class="config-options">
               <div class="config-option" :class="{ active: form.init_mode === 'drop' }" @click="form.init_mode = 'drop'">
                 <span class="config-option-name">DROP</span>
-                <span class="config-option-desc">先删表再建表（推荐）</span>
+                <span class="config-option-desc">删除目标表和数据后重建</span>
               </div>
               <div class="config-option" :class="{ active: form.init_mode === 'truncate' }" @click="form.init_mode = 'truncate'">
                 <span class="config-option-name">TRUNCATE</span>
@@ -306,15 +307,30 @@
                 <span class="config-option-name">DELETE</span>
                 <span class="config-option-desc">逐行删除数据</span>
               </div>
+              <div v-if="form.sync_mode === 'full'" class="config-option" :class="{ active: form.init_mode === 'append' }" @click="form.init_mode = 'append'">
+                <span class="config-option-name">APPEND</span>
+                <span class="config-option-desc">保留原有数据，追加写入</span>
+              </div>
+              <div v-if="form.sync_mode === 'full'" class="config-option" :class="{ active: form.init_mode === 'structure_only' }" @click="form.init_mode = 'structure_only'">
+                <span class="config-option-name">仅结构</span>
+                <span class="config-option-desc">删除目标表并重建空表</span>
+              </div>
             </div>
           </div>
 
           <div class="config-section">
+            <div class="sync-tuning">
+              <label v-if="form.sync_mode !== 'full'">断点模式 <select v-model="form.position"><option value="position">文件位点</option><option value="gtid">GTID</option></select></label>
+              <label>并发数 <input v-model.number="form.workers" type="number" min="0" max="32"></label>
+              <label>每批行数 <input v-model.number="form.batch" type="number" min="0"></label>
+              <label>单表超时（分钟） <input v-model.number="form.timeout" type="number" min="0"></label>
+            </div>
+            <p class="config-option-desc">0 表示自动选择并发和批次，超时为 0 表示不限时。跳过错误会遗漏数据，增量按整个事务跳过。</p>
             <label class="config-section-title">遇错处理 <span class="required">*</span></label>
             <div class="config-options">
               <div class="config-option" :class="{ active: form.error_handling === 'stop' }" @click="form.error_handling = 'stop'">
                 <span class="config-option-name">停止任务</span>
-                <span class="config-option-desc">遇到错误立即停止同步</span>
+                <span class="config-option-desc">写入失败时停止，增量可重试恢复</span>
               </div>
               <div class="config-option" :class="{ active: form.error_handling === 'skip' }" @click="form.error_handling = 'skip'">
                 <span class="config-option-name">跳过错误</span>
@@ -326,6 +342,16 @@
 
         <!-- ====== Step 4: 配置确认 ====== -->
         <div v-if="currentStep === 3" class="step-body">
+          <section v-if="online" class="confirm-section">
+            <h4 class="confirm-title">映射变更 · {{ changes.length }} 张表</h4>
+            <div class="changes">
+              <div v-for="row in changes" :key="row.key" class="change">
+                <b :data-kind="row.kind">{{ row.kind }}</b>
+                <span>{{ row.name }}<br>{{ row.detail }}</span>
+              </div>
+            </div>
+            <p role="status" :class="{ conflict: issue }">{{ issue || (checked ? '预检查通过。移除的表会保留目标数据，提交后可关闭页面。' : '正在检查目标表冲突和字段映射…') }}</p>
+          </section>
           <!-- Source/Target Info -->
           <div class="confirm-section">
             <h4 class="confirm-title">数据源信息</h4>
@@ -413,7 +439,7 @@
 
       <!-- Footer -->
       <div class="wizard-footer">
-        <button v-if="currentStep > 0" class="btn-back" @click="currentStep--">&#x2190; 上一步</button>
+        <button v-if="currentStep > 0 && !submitting" class="btn-back" @click="currentStep--">&#x2190; 上一步</button>
         <div class="footer-right">
           <button class="btn-cancel" @click="$emit('close')">取消</button>
           <button v-if="currentStep < steps.length - 1" class="btn-next" @click="nextStep" :disabled="!canProceed">
@@ -423,9 +449,9 @@
             v-if="currentStep === steps.length - 1"
             class="btn-start"
             @click="handleSubmit"
-            :disabled="!isValid || submitting"
+            :disabled="!isValid || submitting || (online && !checked)"
           >
-            {{ submitting ? '创建中...' : '确认创建' }}
+            {{ submitting ? (online ? '正在提交…' : '保存中…') : online ? '提交后台调整' : editData ? '保存修改' : '确认创建' }}
           </button>
         </div>
       </div>
@@ -495,7 +521,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, nextTick } from 'vue'
+import { ref, computed, onMounted, nextTick, watch } from 'vue'
 import { taskApi } from '@/api/task'
 import { datasourceApi } from '@/api/datasource'
 import type { DataSource, SyncTask, CreateTaskRequest, DatabaseMapping, TableMapping, BatchModifyType, InitMode, ErrorHandling } from '@/types'
@@ -511,6 +537,8 @@ const emit = defineEmits<{
 }>()
 
 // ==================== State ====================
+const online = computed(() => props.editData?.status === 'running')
+let originalConfig: SyncTask['config']
 const currentStep = ref(0)
 const submitting = ref(false)
 const datasources = ref<DataSource[]>([])
@@ -612,6 +640,10 @@ const form = ref({
   target_ids: [] as string[],
   sync_mode: 'full' as string,
   init_mode: 'drop' as string,
+  position: 'position',
+  workers: 0,
+  batch: 0,
+  timeout: 0,
   error_handling: 'stop' as string,
   config: {
     database_mappings: [] as DatabaseMapping[]
@@ -942,6 +974,11 @@ function toggleExpand(db: DatabaseMapping) {
 }
 
 // ==================== Lifecycle ====================
+function selectedTables(tables: TableMapping[] = []) {
+  const chosen = tables.filter(t => t.selected)
+  return chosen.length ? chosen : tables
+}
+
 onMounted(async () => {
   await loadDatasources()
 
@@ -956,10 +993,15 @@ onMounted(async () => {
       try { cfg = JSON.parse(cfg) } catch { cfg = {} }
     }
 
+    originalConfig = cfg
     // 回填同步配置
     if (cfg?.sync_config) {
-      form.value.init_mode = cfg.sync_config.table_exists_strategy || 'drop'
-      form.value.error_handling = cfg.sync_config.error_strategy || 'stop'
+      form.value.init_mode = cfg.sync_config.sync_structure_only ? 'structure_only' : cfg.sync_config.table_exists_strategy || 'drop'
+      form.value.position = cfg.sync_config.binlog_position_mode || 'position'
+      form.value.workers = cfg.runtime?.workers || 0
+      form.value.batch = cfg.runtime?.batch_size || 0
+      form.value.timeout = cfg.sync_config.table_timeout_minutes || 0
+      form.value.error_handling = cfg.sync_config.error_strategy === 'skip' ? 'skip' : 'stop'
     }
 
     // 回填目标 IDs 和库表映射
@@ -972,7 +1014,7 @@ onMounted(async () => {
           source_db: db.source_db,
           target_db: db.target_db || db.source_db,
           expanded: false,
-          tables: (db.tables || []).map((tbl: any) => ({
+          tables: selectedTables(db.tables).map((tbl: any) => ({
             source_table: tbl.source_table,
             target_table: tbl.target_table || tbl.source_table,
             selected: true,
@@ -992,7 +1034,7 @@ onMounted(async () => {
           source_db: db.source_db,
           target_db: db.target_db || db.source_db,
           expanded: false,
-          tables: (db.tables || []).map((t: any) => ({
+          tables: selectedTables(db.tables).map((t: any) => ({
             source_table: t.source_table,
             target_table: t.target_table || t.source_table,
             selected: true,
@@ -1019,6 +1061,7 @@ async function loadDatasources() {
 }
 
 function selectSource(id: string) {
+  if (online.value) return
   form.value.source_id = id
   // 清除已选目标中包含源数据源的
   const idx = form.value.target_ids.indexOf(id)
@@ -1155,7 +1198,7 @@ async function openFieldSelector(db: DatabaseMapping, tbl: TableMapping) {
   }
   tempColumns.value = [...tbl.columns]
 
-  if (!tbl.columns_loaded && tbl.column_list === undefined) {
+  if (!tbl.column_list?.length) {
     try {
       const res = await datasourceApi.getTableColumns(form.value.source_id, db.source_db, tbl.source_table)
       if (res.data.code === 200 && res.data.data) {
@@ -1170,6 +1213,7 @@ async function openFieldSelector(db: DatabaseMapping, tbl: TableMapping) {
     fieldDialog.value.columns = tbl.column_list || []
   }
 
+  if (!tbl.columns.length) selectAllFields()
   // 确保主键字段始终在已选列表中
   const pkNames = fieldDialog.value.columns.filter(c => c.is_primary).map(c => c.name)
   for (const pk of pkNames) {
@@ -1188,7 +1232,10 @@ function clearFields() {
 
 function applyFields() {
   if (fieldDialog.value.targetTable) {
-    fieldDialog.value.targetTable.columns = [...tempColumns.value]
+    const target = fieldDialog.value.targetTable
+    if (target.columns.length || tempColumns.value.length !== fieldDialog.value.columns.length) {
+      target.columns = [...tempColumns.value]
+    }
   }
   fieldDialog.value.visible = false
 }
@@ -1210,7 +1257,7 @@ function getSyncModeText(mode: string) {
 }
 
 function getInitModeText(mode: string) {
-  const map: Record<string, string> = { drop: 'DROP（删表重建）', truncate: 'TRUNCATE（清空数据）', delete: 'DELETE（逐行删除）' }
+  const map: Record<string, string> = { drop: 'DROP（删表重建）', truncate: 'TRUNCATE（清空数据）', delete: 'DELETE（逐行删除）', append: '追加写入', structure_only: '仅结构（删除重建）' }
   return map[mode] || mode
 }
 
@@ -1220,17 +1267,7 @@ function getErrorHandlingText(mode: string) {
 
 // --- Submit ---
 
-async function handleSubmit() {
-  if (!isValid.value || submitting.value) return
-
-  // 验证：至少选择一个表
-  if (totalSelectedTableCount.value === 0) {
-    toastMessage('请至少选择一个要同步的表！', 'warning')
-    return
-  }
-
-  submitting.value = true
-  try {
+function buildPayload(): CreateTaskRequest {
     // 构建多目标配置
     const targets = form.value.target_ids.map(tid => {
       const mappings = perTargetMappings.value[tid] || []
@@ -1261,14 +1298,83 @@ async function handleSubmit() {
         targets,
         sync_config: {
           error_strategy: form.value.error_handling,
-          table_exists_strategy: form.value.init_mode
+          table_exists_strategy: form.value.init_mode,
+          sync_structure_only: form.value.init_mode === 'structure_only',
+          binlog_position_mode: form.value.position,
+          table_timeout_minutes: form.value.timeout || 0
         },
-        runtime: {},
+        runtime: { workers: form.value.workers || 0, batch_size: form.value.batch || 0 },
       }
     }
 
     if (props.editData) {
-      const res = await taskApi.update(props.editData.id, payload)
+      if (online.value && payload.config && typeof originalConfig === 'object') {
+        payload.expected_plan = props.editData.mapping_version
+        payload.config.sync_config = originalConfig.sync_config
+        payload.config.runtime = originalConfig.runtime
+      }
+    }
+    return payload
+}
+
+const checked = ref(false)
+const issue = ref('')
+let checkId = 0
+watch(currentStep, async step => {
+  const request = ++checkId
+  checked.value = false
+  issue.value = ''
+  if (step !== 3 || !online.value || !props.editData) return
+  try {
+    const { data } = await taskApi.online(props.editData.id, buildPayload(), true)
+    if (request !== checkId) return
+    if (data.code !== 200) issue.value = data.message || '预检查失败'
+    else checked.value = true
+  } catch (err: any) {
+    if (request === checkId) issue.value = err.response?.data?.message || '预检查失败，请返回上一步重试'
+  }
+})
+
+const changes = computed(() => {
+  if (!props.editData || !originalConfig || typeof originalConfig === 'string') return []
+  function index(targets: {target_id: string, database_mappings: DatabaseMapping[]}[]) {
+    const result = new Map<string, { name: string, dest: string }>()
+    for (const target of targets) for (const db of target.database_mappings || []) {
+      for (const t of selectedTables(db.tables)) {
+        const source = db.source_db + '.' + t.source_table
+        result.set(JSON.stringify([target.target_id, source]), {
+          name: getDSName(target.target_id) + ' · ' + source,
+          dest: (db.target_db || db.source_db) + '.' + (t.target_table || t.source_table) + ' · ' + (t.columns?.join(', ') || '全部字段')
+        })
+      }
+    }
+    return result
+  }
+  const old = index(originalConfig.targets?.length ? originalConfig.targets : [{target_id: props.editData.target_id, database_mappings: originalConfig.database_mappings || []}])
+  const next = index(buildPayload().config?.targets || [])
+  const rows = []
+  for (const key of new Set([...old.keys(), ...next.keys()])) {
+    const a = old.get(key), b = next.get(key)
+    if (a?.dest === b?.dest) continue
+    rows.push({ key, kind: !a ? '新增' : !b ? '移除' : '修改', name: (a || b)!.name, detail: [a?.dest,b?.dest].filter(Boolean).join(' → ') })
+  }
+  return rows
+})
+
+async function handleSubmit() {
+  if (!isValid.value || submitting.value) return
+
+  // 验证：至少选择一个表
+  if (totalSelectedTableCount.value === 0) {
+    toastMessage('请至少选择一个要同步的表！', 'warning')
+    return
+  }
+
+  submitting.value = true
+  try {
+    const payload = buildPayload()
+    if (props.editData) {
+      const res = online.value ? await taskApi.online(props.editData.id, payload) : await taskApi.update(props.editData.id, payload)
       if (res.data.code !== 200) {
         toastMessage(res.data.message || '更新失败', 'error')
         return
@@ -1280,7 +1386,7 @@ async function handleSubmit() {
         return
       }
     }
-    toastMessage(props.editData ? '任务已更新' : '任务已创建', 'success')
+    toastMessage(online.value ? '调整已提交，后台进度可在任务配置和监控页查看' : props.editData ? '任务已更新' : '任务已创建', 'success')
     emit('saved')
     emit('close')  // 成功后自动关闭
   } catch (err: any) {
@@ -1292,6 +1398,12 @@ async function handleSubmit() {
 </script>
 
 <style scoped>
+.changes { max-height: 200px; overflow: auto }
+.change { display: flex; gap: 12px; font-size: 13px; line-height: 1.65; padding: 8px 0; border-bottom: 1px solid var(--border-default); overflow-wrap: anywhere }
+.change b { flex-shrink: 0; color: var(--violet-500) }
+.change b[data-kind="新增"] { color: var(--healthy-green) }
+.change b[data-kind="移除"], .conflict { color: var(--critical-red) }
+.confirm-section p { font-size: 13px; margin: 10px 0 0 }
 .modal-overlay {
   position: fixed;
   top: 0; left: 0; right: 0; bottom: 0;
@@ -1659,6 +1771,8 @@ async function handleSubmit() {
 /* Step 3: Config */
 .config-section { display: flex; flex-direction: column; gap: 8px; }
 .config-section-title { font-size: 12px; font-weight: 600; color: var(--text-secondary); }
+.sync-tuning { display:flex; flex-wrap:wrap; gap:12px; font-size:13px; }
+.sync-tuning input, .sync-tuning select { width:82px; padding:5px; color:inherit; background:transparent; border:1px solid #8793a5; border-radius:4px; }
 .config-options { display: flex; gap: 10px; }
 .config-option {
   flex: 1; padding: 14px; background: var(--bg-input);

@@ -57,7 +57,7 @@ export interface CreateCredentialRequest {
 export type SyncMode = 'full' | 'incremental' | 'full_incremental'
 export type TaskStatus = 'idle' | 'running' | 'stopped' | 'paused' | 'completed' | 'failed'
 export type BatchModifyType = 'prefix' | 'suffix' | 'replace' | 'regex'
-export type InitMode = 'drop' | 'truncate' | 'delete'
+export type InitMode = 'drop' | 'truncate' | 'delete' | 'append' | 'structure_only'
 export type ErrorHandling = 'stop' | 'skip' | 'pause'
 
 /** 表映射配置 */
@@ -81,8 +81,8 @@ export interface DatabaseMapping {
 
 /** 同步策略配置 */
 export interface SyncConfig {
-  error_strategy?: string        // skip / pause
-  table_exists_strategy?: string // drop / truncate / append / structure_only
+  error_strategy?: string        // stop / skip
+  table_exists_strategy?: string // drop / truncate / delete / append / structure_only
   sync_structure_only?: boolean
   binlog_position_mode?: string  // position / gtid
   table_timeout_minutes?: number
@@ -110,9 +110,13 @@ export interface TaskConfig {
 
 /** 任务对象 */
 export interface SyncTask {
+  mapping_version?: string
+  current_step?: string
   id: string
   name: string
   sync_mode: SyncMode
+  incremental_events_total?: number
+  incremental_events_applied?: number
   source_id: string
   target_id: string
   status: TaskStatus
@@ -123,6 +127,7 @@ export interface SyncTask {
 
 /** 创建任务请求 */
 export interface CreateTaskRequest {
+  expected_plan?: string
   name: string
   mode: SyncMode
   source_id: string
